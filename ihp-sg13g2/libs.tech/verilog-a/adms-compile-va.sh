@@ -33,3 +33,4 @@ cd ..
 echo Compilation finished! \
 Plugins can be found in $PDK_ROOT/$PDK/libs.tech/xyce/plugins
 
+# test
