@@ -1,0 +1,482 @@
+/*******************************************************************
+Verilog-A Model: UNIMORE RRAM
+Version: Ngspice-1-0-6
+
+Institution: Universit di Modena e Reggio Emilia (Italy)
+
+License: Modified Creative Commonsstyle License (Custom Terms)
+Copyright  2019 Universit di Modena e Reggio Emilia (Italy)
+
+Permission is granted, free of charge, to modify, copy, and redistribute
+this software and associated documentation, both within the user's
+organization and externally, under the following conditions:
+  - The code itself may not be sold, though additions, extensions, or
+    support may be.
+  - Proper acknowledgment of the Research Group must appear in any
+    documentation or product based on this software.
+  - Redistributions must retain this copyright notice, disclaimer,
+    and list of conditions.
+  - The software is provided as is, without any warranty of any kind.
+
+See the LICENSE file (in the same directory) for the complete license terms.
+
+Agreed to by: Francesco Maria Puglisi, Universit di Modena e Reggio Emilia (Italy)
+Date: May 20, 2019
+********************************************************************/
+
+`include "constants.vams"
+`include "disciplines.vams"
+
+module unimore_rram_ngspice (TE, BE, Rtot, nx_bar, narea_cf_delta, ntemp_cf, ntemp_bar, ref_gnd);
+
+    inout TE, BE;
+    electrical TE, BE, N_CF, N_BAR;
+
+    // For Monitoring purpose in NGSPICE when compiled with OPENVAF
+    inout Rtot;
+    electrical Rtot;
+
+    // OPENVAF + NGSPICE give error when internal ground used.
+    inout ref_gnd;
+    electrical ref_gnd;
+
+    // Custom Internal Nodes
+    inout nx_bar;
+    inout narea_cf_delta;
+    inout ntemp_cf, ntemp_bar;
+    electrical nx_bar, nx_bar_init;
+    electrical narea_cf_delta, narea_cf_delta_init;
+    electrical ntemp_cf, ntemp_cf_init, ntemp_bar, ntemp_bar_init;
+
+    /********
+     * TE                   - Top electrode
+     * BE                   - Bottom electrode
+     * N_CF                 - Internal node between TE and N_BAR used to read the voltage drop and set the current on the CF
+     * N_BAR                - Internal node between N_CF and BE used to read/set the voltage drop on the barrier
+     
+     * nx_bar               - Barrier thickness node 1[V] * scale_factor_abstol_x = 1[nm]
+     * narea_cf_delta       - Delta CF cross-section node 1[V] * scale_factor_abstol_S = 1[nm^2]
+     * ntemp_cf             - Conductive filament temperature node 1[V] * scale_factor_abstol_T = 1[K]
+     * ntemp_bar            - Barrier temperature node 1[V] * scale_factor_abstol_T = 1[K]
+
+     * gnd_x                - Internal ground reference for my_barrier discipline
+     * gnd_cross_section    - Internal ground reference for my_CF discipline
+     * gnd_temp             - Internal ground reference for my_temperature discipline
+
+     * Rtot                 - Node used to monitor the total resistance
+     * ref_gnd              - Common external ground for all disciplines (for OPENVAF + NGSPICE compatibility)
+     ********/
+
+
+    // Initialization parameters
+    (*type="instance", desc = "Initial CF equivalent cross-section", units = "nm^2"*)               parameter real Seq_init=5.5014 from (0:inf);
+    (*type="instance", desc = "Initial CF max cross-section", units = "nm^2"*)                      parameter real S_Icmax_init = 8.67 from [0:inf);
+    (*type="instance", desc = "Initial barrier thickness", units = "nm"*)                           parameter real x_init=1 from [0:inf);
+    (*type="instance", desc = "Initial max barrier thickness", units = "nm"*)                       parameter real xpast_init = 2 from [0:inf);
+    // NOTE: x_init and xpast_init cannot be > t_ox.
+    //       The condition is enforced during initial step.
+
+    // Model parameters
+    (*type="model", desc = "Oxide material resistivity", units = "Ohm*nm"*)                        parameter real rho=3000 from (0:inf);
+    (*type="model", desc = "Oxide layer thickness", units = "nm"*)                                 parameter real t_ox=5 from (0:inf);
+    (*type="model", desc = "Ambient temperature", units = "K"*)                                    parameter real T0=303.15 from [0:inf);
+    (*type="model", desc = "TAT Activation Energy", units = "eV"*)                                 parameter real Ea=0.0153 from [0:inf);
+    (*type="model", desc = "Typical tunneling length", units = "nm"*)                              parameter real l=0.42 from (0:inf);
+    (*type="model", desc = "Nonlinearity coeff of TAT current in the barrier", units = "V"*)       parameter real V0_HRS=0.2419 from (0:inf);
+    (*type="model", desc = "CF resistivity thermal coefficient", units = "1/K"*)                   parameter real alpha=3.64e-4 from [0:inf);
+    (*type="model", desc = "Proportionality constant estimated from exp. data"*)                   parameter real beta=0.0811 from [0:inf);
+    (*type="model", desc = "Bond vibration frequency", units="Hz"*)                                parameter real c0=1e13 from [0:inf);
+    (*type="model", desc = "Barrier thermal capacity", units = "J/K"*)                             parameter real Cpbar=1.585e-14 from (0:inf);
+    (*type="model", desc = "CF thermal capacity", units = "J/K"*)                                  parameter real Cpcf=2.73e-14 from (0:inf);
+    (*type="model", desc = "Kbar exponent offset parameter"*)                                      parameter real kbar0 = -6.25579 from (-inf:0];
+    (*type="model", desc = "Kcf exponent offset parameter"*)                                       parameter real kcf0  = -10.41736 from (-inf:0];
+    (*type="model", desc = "Kex exponent offset parameter"*)                                       parameter real kex0  = -6.0347   from (-inf:0];
+    (*type="model", desc = "Kcf and Kex exponent sensitivity to Seq", units = "nm^-2"*)            parameter real theta=0.4833961  from [0:inf);
+    (*type="model", desc = "Oxygen ions diffusion activation energy", units = "eV"*)               parameter real Ed = 1.1805 from [0:inf);
+    (*type="model", desc = "Field enhancement factor of oxygen ions diffusion", units = "e*nm"*)   parameter real g = 2.2768 from [0:inf);
+    (*type="model", desc = "Barrier growth rate parameter", units="e*nm"*)                         parameter real a = 0.4445 from [0:inf);
+    (*type="model", desc = "Barrier growth rate  exponential parameter"*)                          parameter real b = 1.4015 from [0:inf);
+    (*type="model", desc = "Bond breaking activation energy", units = "eV"*)                       parameter real Eg=1.2990 from [0:inf);
+    (*type="model", desc = "Bond breaking field enhancement factor", units = "e*nm"*)              parameter real f=2.0652 from [0:inf);
+
+    // localparam - unmutable values (not tunable by user)
+    localparam real kb = 8.6e-5 from (0:inf);               // [eV/K] Boltzmann constant
+    localparam real Smin = 0.5*`M_PI*1 from [0:inf);        // [nm^2] Minimum CF cross-section (one string of defects)
+    localparam real DeltaCFdiameter = 0.5 from [0:inf);     // [nm]   Extension of the outer ring around the CF in which
+                                                           //        reactions for the lateral growth/collapse of CF occur                                                           
+    localparam real max_ddt_x = 3e8 from (0:inf);                        // [nm/s] Barrier derivative saturation
+    localparam real max_ddt_S = 3e8 from (0:inf);                        // [nm^2/s] CF cross-section derivative saturation
+    localparam real smooth_factor = 1e-9 from (0:inf);                   // [N/A] Smoothing parameter
+
+    // Scaling factors to solve convercency issue due to lack of custom disciplines in Xyce/AMDS
+    localparam real scale_factor_abstol_x = 1e3 from (0:inf);            // [N/A] Scale factor for absolute tolerance on barrier thickness
+    localparam real scale_factor_abstol_S = 1 from (0:inf);            // [N/A] Scale factor for absolute tolerance on CF cross-section
+    localparam real scale_factor_abstol_T = 1e5 from (0:inf);           // [N/A] Scale factor for absolute tolerance on temperatures
+
+
+    // Model variables
+    (* desc="For monitoring" *)       real Seq;       // [nm^2] Equivalent cross-section of the entire CF
+    (* desc="For monitoring" *)       real Sb;        // [nm^2] Cross-section of the CF portion within the (xpast - x) region
+    (* desc="For monitoring" *)       real S_Icmax;   // [nm^2] Cross-section of the CF due to SET at I_cmax
+    (* desc="For monitoring" *)       real Sset;      // [nm^2] Current CF cross-section (Smin+DeltaS)
+                                                      //        Used to keep track cross-section during RESET
+    (* desc="For monitoring" *)       real DeltaS;    // [nm^2] Increase of the CF cross-section within the barrier region
+    (* desc="For monitoring" *)       real x;         // [nm] Dielectric barrier thickness
+    (* desc="For monitoring" *)       real xpast;     // [nm] Maximum barrier thickness during previous reset events
+
+    (* desc="For monitoring" *)       real ddt_x;                 // [nm/s] Barrier thickness time derivative
+    (* desc="For monitoring" *)       real ddt_x_total;           // [nm/s] For monitoring purpose
+    (* desc="For monitoring" *)       real w_x1_smoothing;        // [nm/s] Smooth term added to dx/dt
+    (* desc="For monitoring" *)       real w_x2_lowerbound;       // [nm/s] Clipping term added to dx/dt
+    (* desc="For monitoring" *)       real w_x3_upperbound;       // [nm/s] Clipping term added to dx/dt
+    (* desc="For monitoring" *)       real ddt_S;                 // [nm^2/s] DeltaS time derivative
+    (* desc="For monitoring" *)       real ddt_S_total;           // [nm^2/s] For monitoring purpose
+    (* desc="For monitoring" *)       real z_x1_smoothing;        // [nm^2/s] Smooth term added to dS/dt
+    (* desc="For monitoring" *)       real z_x2_lowerbound;       // [nm^2/s] Clipping term added to dS/dt
+    (* desc="For monitoring" *)       real z_x3_upperbound;       // [nm^2/s] Clipping term added to dS/dt
+    (* desc="For monitoring" *)       real ddt_Tcf;               // [K/s] CF temperature time derivative
+    (* desc="For monitoring" *)       real ddt_Tbar;              // [K/s] Barrier temperature time derivative
+
+    (* desc="For monitoring" *)       real Rtot_monitor;          // [Ohm] Device total resistance for monitoring purpose
+
+    real Tcf;                   // [K] CF temperature
+    real Tbar;                  // [K] Barrier temperature variable
+    real Rcf;                   // [Ohm] CF resistance
+    real Rbar;                  // [Ohm] Barrier resistance
+    real Vcf;                   // [V] Voltage across the CF
+    real Vbar;                  // [V] Voltage across the barrier
+    real Vtb;                   // [V] Voltage across the device
+
+    real Sel_fwd;               // [N/A] Selection Flag for forward bias
+    real Sel_rev;               // [N/A] Selection fFlag for reverse bias
+
+    real Iout;                  // [A] Output current
+
+    real thickness_transition;  // [N/A] Transition factor between one-cylinder and two-cylinder regimes
+
+    real kcf;                   // [W/K] CF thermal conductance
+    real kbar;                  // [W/K] Barrier thermal conductance
+    real kex;                   // [W/K] Barrier/CF mutual Thermal conductance
+
+    real dS;                    // [nm^2] Outer ring area where reactions occur
+
+    real xpast_aux;             // Auxiliary variable for xpast computation
+    real S_Icmax_aux;           // Auxiliary variable for S_Icmax computation
+
+    real t_current;              // current time step [s]
+    real t_previous;             // previous time step [s]
+
+
+
+    // Branches
+    branch (TE, N_CF) b_aux;        // Read total current through device
+    branch (N_CF, N_BAR) b_cf;      // CF between TE and BE (in series with barrier)
+    branch (N_BAR, BE) b_bar;       // Barrier between TE and BE (in series with CF)
+
+
+    branch (nx_bar, ref_gnd) bx_bar;
+    branch (ntemp_cf, ref_gnd) btemp_cf;
+    branch (ntemp_bar, ref_gnd) btemp_bar;
+    branch (narea_cf_delta, ref_gnd) barea_cf_delta;
+
+
+    // Exponential function with argument saturation to avoid overflow
+    analog function real safeexp;
+        input z, max_ddt_z;
+        real z, max_ddt_z;
+        begin
+            safeexp = max_ddt_z*tanh(exp(z)/max_ddt_z);
+        end
+    endfunction
+
+    // Function from Wang T. "Modelling multistability and hysteresis in ESD clamps, memristors and other devices." 2017 IEEE CICC
+    analog function real smoothclip;
+        input x, smooth_factor;
+        real x, smooth_factor;
+        begin
+            smoothclip = 0.5*(1+ x/sqrt(x*x+smooth_factor));
+        end
+    endfunction
+
+
+
+
+    analog begin
+
+        V(b_aux)<+ 0;
+
+        ///////////////////////////////////////////////////////
+        // ----------------- INITIALIZATION -----------------//
+        ///////////////////////////////////////////////////////
+
+        @(initial_step) begin
+
+            x = x_init;                             // Assign barrier thickness
+
+            S_Icmax = S_Icmax_init;                 // Assign CF cross-section due to SET at I_cmax
+            Seq = Seq_init;                         // Assign CF cross-section equivalent
+
+            ddt_x = 0;                              // Barrier time derivative initialization
+            ddt_S = 0;                              // CF cross-section time derivative initialization
+
+            t_current = 0;
+            t_previous = 0;
+
+
+            // Control user's initalization of Seq and S_Icmax, and xpast
+
+            if (xpast_init < x) begin   //  WRONG initialization by User, roll back to xpast = x
+                $display("Warning: xpast_init should be always >= x.");
+                xpast = x;
+            end else begin
+                xpast = xpast_init;
+            end
+
+
+            if (x == 0) begin  // CF connecting TE and BE -> LRS
+
+                if (Seq == S_Icmax) begin  // S_Icmax = Sb, one cylinder
+
+                    if (xpast > x) begin
+                        $display("Warning: xpast = x when one cylinder assumed.");
+                        xpast = x; // enforce xpast = x = 0 (LRS)
+                    end
+
+                    Sb = Seq; // Sb forced to Seq because xpast == x
+
+                end else if (Seq > S_Icmax) begin  // S_Icmax < Sb, WRONG initialization by User, roll back to one cylinder
+
+                    S_Icmax = Seq; // update S_Icmax with largest value
+
+                    if (xpast > x) begin
+                        $display("Warning: xpast = x when one cylinder assumed.");
+                        xpast = x; // enforce xpast = x = 0 (LRS)
+                    end
+
+                    Sb = Seq; // Sb forced to Seq because xpast == x
+
+                end else begin   // S_Icmax > Sb, two cylinders
+
+                    if (xpast == x) begin
+                        $display("Warning: xpast > x when two cylinders assumed.");
+                        xpast = min(x*1.1,t_ox); // enforce xpast > x
+                    end
+
+                    Sb = (xpast - x) / (t_ox/Seq - (t_ox - xpast)/S_Icmax);
+
+                end
+
+                DeltaS = Sb - Smin;
+
+            end else begin  // CF partially distrupted -> HRS
+
+                if (Seq == S_Icmax) begin // S_Icmax = Sb, one cylinder
+
+                    if (xpast > x) begin
+                        $display("Warning: xpast = x when one cylinder assumed.");
+                        xpast = x; // enforce xpast = x != 0 (HRS)
+                    end
+
+                    Sb = Seq; // Sb forced to Seq because xpast == x
+
+                end else if (Seq > S_Icmax) begin  // S_Icmax < Sb, WRONG initialization by User, roll back to one cylinder
+
+                    S_Icmax = Seq; // update S_{I,max} with largest value
+
+                    if (xpast > x) begin
+                        $display("Warning: xpast = x when one cylinder assumed.");
+                        xpast = x; // enforce xpast = x != 0 (HRS)
+                    end
+
+                    Sb = Seq; // Sb forced to Seq because xpast == x
+
+                end else begin // S_Icmax > Sb, two cylinders
+
+                    if (xpast == x) begin
+                        $display("Warning: xpast > x when two cylinders assumed.");
+                        xpast = min(x*1.1,t_ox); // enforce xpast > x
+                    end
+
+                    Sb = (xpast - x) / (t_ox/Seq - (t_ox - xpast)/S_Icmax);
+
+                end
+
+                DeltaS = 0;
+
+            end
+
+        end
+
+
+        ///////////////////////////////////////////////////////
+        // ----------------- ANALOG BLOCK -------------------//
+        ///////////////////////////////////////////////////////
+
+        //Variables update
+        Vtb = V(TE,BE);
+        Vbar = V(b_bar);
+        Vcf = V(b_cf);
+
+        x = scale_factor_abstol_x * V(bx_bar);
+        Tcf = scale_factor_abstol_T * V(btemp_cf);
+        Tbar = scale_factor_abstol_T * V(btemp_bar);
+        DeltaS = scale_factor_abstol_S * V(barea_cf_delta);
+
+        Sset = Smin + DeltaS;           // [nm^2] Current CF cross-section
+                                        //        Used to keep track cross-section chaning during RESET,
+                                        //        where Sb is fixed to ease convergency with minimal error.
+
+
+        // Step-functions to detect voltage polarity
+        Sel_rev = (Vtb < 0) ? 1 : 0;
+        Sel_fwd = 1 - Sel_rev;
+
+
+        // Cadence compute max() on final NR iteration.
+        // ADMS does not allow it so rather than having it at each NR iteration, we have it at the first NR iteration of each time step 
+        // t_current = $abstime; // current time
+
+        // max() functions but avoiding self-assignment
+        if (S_Icmax <= Sset) begin
+            S_Icmax_aux = Sset;
+        end else begin
+            S_Icmax_aux = S_Icmax;
+        end
+        S_Icmax = S_Icmax_aux;
+
+            if (xpast <= x) begin
+            if (x > t_ox) begin
+                xpast_aux = t_ox;
+            end else begin
+                xpast_aux = x;
+            end
+        end else begin
+            xpast_aux = xpast;
+        end
+
+        xpast = xpast_aux;
+            
+
+
+        // During SET operation, Sb is allwoed to change and it matches Sset.
+        if ((Sel_fwd == 1) && (ddt_S > 1e-7)) begin
+            Sb = Sset;
+            // detect if strong SET which leads to one-cylinder CF
+            if (S_Icmax_aux == Sb) begin
+                xpast = 0;
+                xpast_aux = 0;
+            end
+        end
+
+
+        // Eq. (6)
+        Seq = min(S_Icmax, t_ox / ((t_ox - xpast)/S_Icmax + (xpast - x)/Sb));
+
+        // Eq. (5)
+        Rcf = (rho*t_ox/Seq)*(1+alpha*(Tcf-T0));
+
+        // Eq. (7)
+        Rbar = max(0,(beta*rho*t_ox/Seq*(exp(x/l)-1)*exp(Ea/(kb*(Tbar+1e-15)))));
+
+
+        Iout = Vcf/Rcf;
+
+
+        // Thermal conductances
+        kbar = pow(10,kbar0);
+
+        // Eq. (22)
+        kcf = pow(10,kcf0  + Seq * theta);
+        // Eq. (23)
+        kex = pow(10,kex0  + Seq * theta);
+
+
+
+        // Eq. (9-10)
+        ddt_x =  Sel_rev * c0 * exp(-(Ed +(g-a*pow(x,b))*Vtb/t_ox)/(kb*(Tcf+1e-15)))
+                - Sel_fwd * max_ddt_x * tanh( c0 * (limexp(-(Eg-f*Vbar/(x+1e-4))/(kb*(Tcf+1e-15))))/max_ddt_x) * max(x,0)/(x+1e-6);
+
+        // Barrier clipping terms:
+        //      * w_x1_smoothclip of boundaries for dx/dt
+        //      * w_x2_lowerbound increases x when x<0
+        //      * w_x3_upperbound decreases x when x>tox
+        // Eq. (12)
+        w_x1_smoothing = - ddt_x*(smoothclip(-x,smooth_factor)+smoothclip(x-t_ox,smooth_factor));
+        // Eq. (13)
+        w_x2_lowerbound = safeexp(1e4*(-x), max_ddt_x);
+        // Eq. (14)
+        w_x3_upperbound = -safeexp(1e4*(x-t_ox), max_ddt_x);
+
+        // Eq. (11)
+        ddt_x_total = ddt_x + w_x1_smoothing + w_x2_lowerbound + w_x3_upperbound;
+
+        I(bx_bar)<+ ddt_x_total * 1 / scale_factor_abstol_x;
+        I(bx_bar)<+ ddt(-V(bx_bar));
+
+
+        // Inset Equations from Fig. 5
+        dS = `M_PI * (0.25*(DeltaCFdiameter*DeltaCFdiameter) + 0.5 * DeltaCFdiameter * sqrt(4*Sset/`M_PI));
+
+        // NOTE: one-cylinder regime -> thickness_transition = 1 (denominator = t_ox, E across entire oxide)
+        //       two-cylinder regime -> thickness_transition = 0 (denominator = xpast, E across lower portion only)
+        // thickness_transition enables to smoothly switch between these two regimes.
+        thickness_transition = 1 / (1 + safeexp(-(Sset/S_Icmax - 0.9)*60, 1e8));
+
+        // Eq. (15-16)
+        ddt_S =  Sel_fwd * dS * max_ddt_S *
+                        tanh( c0 * (limexp(-(Eg-f*Vcf/(thickness_transition*t_ox +(1-thickness_transition )*(xpast+1e-3))) /
+                            (kb*(Tcf+1e-15))))/max_ddt_S)
+                - Sel_rev * dS * c0  *
+                        exp(-(Ed+(g-a*pow(x,b))*Vbar/(xpast+1e-3)) /
+                            (kb*(Tcf+1e-15))) * max(DeltaS,0)/(DeltaS+1e-4);
+
+
+        // Cross-section derivative clipping terms:
+        //      * z_x1_smoothclip of boundaries for dS/dt
+        //      * z_x2_lowerbound increases S when S<0 <- confined to <= 1, almost not used so far
+        //      * z_x3_upperbound decreases S when S>top_limit <- NOT USED
+        //Eq. (18-19)
+        z_x1_smoothing = - ddt_S*(smoothclip(-DeltaS,smooth_factor));
+        z_x2_lowerbound = safeexp(1e5*(-DeltaS), 1); // lower bound (almost not used)
+        z_x3_upperbound = 0; // No upper bound on DeltaS
+
+        // Eq. (17)
+        ddt_S_total = ddt_S + z_x1_smoothing + z_x2_lowerbound + z_x3_upperbound;
+
+        I(barea_cf_delta)<+ ddt_S_total * 1 / scale_factor_abstol_S;
+        I(barea_cf_delta)<+ ddt(-V(barea_cf_delta));
+
+
+        // Eq. (20)
+        ddt_Tcf = (1/Cpcf)*(Vcf*Iout - kcf * (Tcf-T0) - kex * (Tcf-Tbar));
+
+        I(btemp_cf)<+ ddt_Tcf * 1 / scale_factor_abstol_T;
+        I(btemp_cf)<+ ddt(-Tcf/scale_factor_abstol_T);
+
+        // Eq. (21)
+        ddt_Tbar = (1/Cpbar)*(Vbar*Iout - kbar * (Tbar-T0) - kex * (Tbar-Tcf));
+
+        I(btemp_bar)<+ ddt_Tbar * 1 / scale_factor_abstol_T;
+        I(btemp_bar)<+ ddt(-Tbar/scale_factor_abstol_T);
+
+
+        // Eq. (1)
+        I(b_cf)<+ Vcf/Rcf;
+
+        // Eq. (8)
+        V(b_bar)<+ V0_HRS*asinh((Vcf/Rcf)*Rbar/V0_HRS);
+
+        // For monitoring
+        if (abs(Vcf/Rcf) > 1e-12)
+            Rtot_monitor = Vtb / (Vcf/Rcf);
+        else
+            Rtot_monitor = Rcf + Rbar; // small-signal
+
+
+        V(Rtot) <+ Rtot_monitor;
+
+        // t_previous = $abstime; // current time step is previous time step for next iteration
+
+    end
+
+endmodule

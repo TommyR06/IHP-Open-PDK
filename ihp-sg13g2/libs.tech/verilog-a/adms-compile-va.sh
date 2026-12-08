@@ -30,7 +30,23 @@ rm *.la *.log
 rm -rfd .libs/
 cd ..
 
+cd ./skywater_reram/
+buildxyceplugin skywater_reram_xyce.va ../../xyce/plugins
+rm *.la *.log
+rm -rfd .libs/
+cd ..
+
+cd ./stanford_rram/
+buildxyceplugin stanford_rram_euler_xyce.va ../../xyce/plugins
+rm *.la *.log
+rm -rfd .libs/
+cd ..
+
+cd ./unimore_rram/
+buildxyceplugin unimore_rram_xyce.va ../../xyce/plugins
+rm *.la *.log
+rm -rfd .libs/
+cd ..
+
 echo Compilation finished! \
 Plugins can be found in $PDK_ROOT/$PDK/libs.tech/xyce/plugins
-
-# test

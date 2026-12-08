@@ -1,0 +1,97 @@
+/*******************************************************************
+Institution: Università di Modena e Reggio Emilia (Italy)
+
+License: Modified Creative Commons–style License (Custom Terms)
+Copyright © 2019 Università di Modena e Reggio Emilia (Italy)
+
+Permission is granted, free of charge, to modify, copy, and redistribute
+this software and associated documentation, both within the user's
+organization and externally, under the following conditions:
+  - The code itself may not be sold, though additions, extensions, or
+    support may be.
+  - Proper acknowledgment of the Research Group must appear in any
+    documentation or product based on this software.
+  - Redistributions must retain this copyright notice, disclaimer,
+    and list of conditions.
+  - The software is provided “as is”, without any warranty of any kind.
+
+See the LICENSE file (in the same directory) for the complete license terms.
+
+Agreed to by: Francesco Maria Puglisi, Università di Modena e Reggio Emilia (Italy)
+Date: May 20, 2019
+********************************************************************/
+
+`ifdef UNIMORE_RRAM_DISCIPLINES
+`else
+`define UNIMORE_RRAM_DISCIPLINES 1
+
+// Barrirer natures and disciplines
+nature barrier_thickness
+    access = VB;
+    abstol = 0.001;
+    units = "nm";
+    blowup = 1e40;
+endnature
+nature barrier_variation
+    access = IB;
+    abstol = 1e40;
+    blowup = 1e40;
+    units = "nm/s";
+endnature
+discipline my_barrier
+    potential barrier_thickness;
+    flow barrier_variation;
+enddiscipline
+// CF natures and disciplines
+nature CF_cross_section
+    access = VS;
+    abstol = 0.001;
+    units = "nm^2";
+    blowup = 1e40;
+endnature
+nature CF_cross_section_variation
+    access = IS;
+    abstol = 1e40;
+    blowup = 1e40;
+    units = "nm^2/s";
+endnature
+discipline my_CF
+    potential CF_cross_section;
+    flow CF_cross_section_variation;
+enddiscipline
+// Temperature natures and disciplines
+nature my_temperature_value
+    access = VT;
+    abstol = 1e3;
+    units = "K";
+endnature
+nature my_temperature_variation
+    access = IT;
+    abstol = 1e3;
+    units = "K/s";
+endnature
+discipline my_temperature
+    potential my_temperature_value;
+    flow my_temperature_variation;
+enddiscipline
+
+`endif
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

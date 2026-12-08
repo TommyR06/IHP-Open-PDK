@@ -45,4 +45,8 @@ $COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/mosvar.osdi mosvar/mosvar
 $COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/cap_cmomi.osdi cap_cmomi/cap_cmomi.va
 $COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/cap_cmomf.osdi cap_cmomf/cap_cmomf.va
 
+$COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/skywater_reram_ngspice.osdi skywater_reram/skywater_reram_ngspice.va
+$COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/stanford_rram_idt_ngspice.osdi stanford_rram/stanford_rram_idt_ngspice.va
+$COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/stanford_rram_euler_ngspice.osdi stanford_rram/stanford_rram_euler_ngspice.va
+$COMPILER -D__NGSPICE__ $TARGET_CPU_FLAG -o $DIRECTORY/unimore_rram_ngspice.osdi unimore_rram/unimore_rram_ngspice.va
 echo done
